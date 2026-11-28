@@ -2,6 +2,7 @@
 ---
 name: CI
 'on':
+  workflow_dispatch:
   pull_request:
   push:
     branches:
@@ -55,6 +56,7 @@ jobs:
           test "$image" = "$service_image"
           [[ "$image" =~ ^nginx:[0-9]+\.[0-9]+\.[0-9]+$ ]]
           docker pull "$image"
+          docker image inspect --format 'Image ID: {{.Id}} | Platform: {{.Os}}/{{.Architecture}} | Repo digests: {{json .RepoDigests}}' "$image" | tee -a "$GITHUB_STEP_SUMMARY"
           docker run --rm "$image" nginx -t
           cid="$(docker run -d -p 127.0.0.1:18080:80 "$image")"
           trap 'docker rm -f "$cid" >/dev/null' EXIT
