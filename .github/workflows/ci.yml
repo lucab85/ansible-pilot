@@ -33,3 +33,40 @@ jobs:
       - name: ANSIBLE linter.
         run: |
           ansible-lint -vvvv
+
+  nginx-image:
+    name: NGINX image smoke test and security scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Check out the codebase.
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+
+      - name: Validate image references and start NGINX.
+        shell: bash
+        run: |
+          set -euo pipefail
+          image="$(awk '$1 == "image:" {print $2}' kubernetes/mypod.yaml)"
+          service_image="$(awk '$1 == "image:" {print $2}' kubernetes/myservice.yaml)"
+          test "$image" = "$service_image"
+          [[ "$image" =~ ^nginx:[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          docker pull "$image"
+          docker run --rm "$image" nginx -t
+          cid="$(docker run -d -p 127.0.0.1:18080:80 "$image")"
+          trap 'docker rm -f "$cid" >/dev/null' EXIT
+          curl --fail --silent --show-error --retry 10 --retry-connrefused \
+            --retry-delay 1 --max-time 5 http://127.0.0.1:18080/ >/dev/null
+          docker save "$image" -o "$RUNNER_TEMP/nginx-image.tar"
+
+      - name: Scan the tested image for critical vulnerabilities.
+        shell: bash
+        run: |
+          docker run --rm \
+            -v "$RUNNER_TEMP/nginx-image.tar:/scan/nginx-image.tar:ro" \
+            ghcr.io/aquasecurity/trivy:0.76.2 image \
+            --input /scan/nginx-image.tar --scanners vuln \
+            --severity CRITICAL --exit-code 1
